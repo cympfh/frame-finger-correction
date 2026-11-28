@@ -38,6 +38,18 @@ public:
         }
         return Command::None;
     }
+    // User pressed Restart: drop any in-flight request so the next offer is
+    // answered, or answer at once if the driver is already offering.
+    // A previous file-write failure is cleared so the button can try again.
+    Command retry() {
+        if(rearms_>=maxRearms)return Command::None;
+        failed_=false;
+        ++rearms_;observationSent_=activationSent_=false;unchanged_=0;
+        if(last_=="structurally_compatible"){
+            observationSent_=true;return Command::Observe;
+        }
+        return Command::None;
+    }
     void failed(){failed_=true;}
 };
 }

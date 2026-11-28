@@ -72,4 +72,24 @@ int main(){
     frame_compat_ui::Flow final;
     assert(final.next("structurally_compatible",true)==Command::Observe);
     for(int i=0;i<10;++i)assert(final.next("rejected",true)==Command::None);
+    assert(final.retry()==Command::None); // still rejected, no offer to answer
+
+    // Restart button: stuck on an unanswered offer (after a system suspend).
+    frame_compat_ui::Flow stuck;
+    assert(stuck.next("structurally_compatible",true)==Command::Observe);
+    assert(stuck.next("structurally_compatible",true)==Command::None);
+    assert(stuck.retry()==Command::Observe); // same offer, answered again
+    assert(stuck.next("verified",true)==Command::Activate);
+    assert(stuck.next("active",true)==Command::None);
+
+    // Restart while already correcting: stop first (driver goes back to
+    // structurally_compatible), then the next offer is answered.
+    frame_compat_ui::Flow running;
+    assert(running.next("structurally_compatible",true)==Command::Observe);
+    assert(running.next("verified",true)==Command::Activate);
+    assert(running.next("active",true)==Command::None);
+    assert(running.retry()==Command::None);
+    assert(running.next("structurally_compatible",true)==Command::Observe);
+    assert(running.next("verified",true)==Command::Activate);
+    assert(running.next("active",true)==Command::None);
 }

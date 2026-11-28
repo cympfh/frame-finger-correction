@@ -286,6 +286,27 @@ int main(int argc,char** argv){
             for(const auto& button:buttons)if(sx>=button.x&&sx<button.x+button.w&&sy>=button.y&&sy<button.y+button.h){
                 const int action=button.action;
                 if(action==102){running=0;break;}
+#ifdef FRAME_COMPAT_OBSERVATION_UI
+                if(action==107){
+                    // Restart correction only (never SteamVR): stop an attached
+                    // session so the driver offers again, then re-request start.
+                    const bool attached=compatVerdict=="observing"||compatVerdict=="verified"||compatVerdict=="active";
+                    if(attached&&!writeObservationRequest(directory,"observe-stop.txt",heartbeatSession.load())){
+                        message=tr("Could not restart correction (file write failed).","補正を再起動できませんでした（ファイル書き込み失敗）");
+                        dirty=true;break;
+                    }
+                    const auto command=compatFlow.retry();
+                    if(command==frame_compat_ui::Command::Observe){
+                        if(!writeObservationRequest(directory,"observe-request.txt",heartbeatSession.load())){
+                            compatFlow.failed();
+                            message=tr("Could not start correction (file write failed).","補正を開始できませんでした（ファイル書き込み失敗）");
+                            dirty=true;break;
+                        }
+                    }
+                    message=tr("Restarting correction…","補正を再起動しています…");
+                    dirty=true;break;
+                }
+#endif
                 if(action==106){
                     if(writeSmall(directory+"/language.txt",japanese?"en":"ja"))japanese=!japanese;
                     message.clear();dirty=true;break;
@@ -391,9 +412,10 @@ int main(int argc,char** argv){
             if(driverMax<frame_range::uiHighMax)
                 text(cr,25,805,16,tr("This driver accepts 1 marks up to ","今のドライバーでは1の印は")+fixed2(driverMax)+
                      tr(".","まで有効"),.75,.80,.88);
-            button(25,825,380,52,105,autoLaunch?tr("SteamVR auto-start: ON","SteamVR 自動起動：オン"):tr("SteamVR auto-start: OFF","SteamVR 自動起動：オフ"));
-            button(425,825,360,52,106,"言語 / Language：日本語 / English");
-            button(805,825,370,52,102,tr("Close (stops correction)","閉じる（補正も止まります）"));
+            button(25,825,300,52,105,autoLaunch?tr("SteamVR auto-start: ON","SteamVR 自動起動：オン"):tr("SteamVR auto-start: OFF","SteamVR 自動起動：オフ"),16);
+            button(335,825,310,52,106,"言語 / Language：日本語 / English",16);
+            button(655,825,230,52,107,tr("Restart correction","補正を再起動"));
+            button(895,825,280,52,102,tr("Close (stops correction)","閉じる（補正も止まります）"),16);
             text(cr,25,912,16,message.empty()?tr("Changes apply and are saved automatically.","変更はすぐに反映され、自動で保存されます。"):message,.75,.80,.88);
             cairo_surface_flush(cleanup.surface);
             const auto source=cairo_image_surface_get_data(cleanup.surface);const int stride=cairo_image_surface_get_stride(cleanup.surface);
