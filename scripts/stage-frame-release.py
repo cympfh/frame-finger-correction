@@ -13,7 +13,16 @@ import tempfile
 
 FILES = ('frame-finger-settings-beta', 'driver_frame_finger_standalone.so', 'frame-release-dashboard',
          'LICENSE', 'OPENVR-LICENSE', 'frame-finger-beta-agent.py',
-         'frame-standalone-session.py', 'launch-frame-release.py', 'stage-frame-release.py')
+         'frame-standalone-session.py', 'launch-frame-release.py', 'stage-frame-release.py',
+         'icon-close.png', 'icon-restart.png', 'overlay-thumbnail.png')
+ICONS = {'icon-close.png', 'icon-restart.png', 'overlay-thumbnail.png'}
+def allowed_manifests():
+    full, legacy = set(FILES), set(FILES) - ICONS
+    variants = [full, legacy]
+    for base in list(variants):
+        variants.append(base - {'frame-release-dashboard'})
+        variants.append(base - {'frame-release-dashboard', 'stage-frame-release.py'})
+    return variants
 
 
 def digest(path):
@@ -206,7 +215,7 @@ def main():
                     manifest = json.loads(manifest_path.read_text())
                     identity = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
                     files = set(manifest) | {'payload.json'}
-                    if (identity != directory.name or set(manifest) not in (set(FILES), set(FILES) - {'frame-release-dashboard'}, set(FILES) - {'frame-release-dashboard', 'stage-frame-release.py'})
+                    if (identity != directory.name or set(manifest) not in allowed_manifests()
                             or {p.name for p in directory.iterdir()} != files
                             or any((directory / n).is_symlink() or not (directory / n).is_file()
                                    or digest(directory / n) != h for n, h in manifest.items())):

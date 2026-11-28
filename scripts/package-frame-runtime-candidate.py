@@ -20,6 +20,8 @@ files = {
         'stage-frame-release.py')},
     'LICENSE': root / 'LICENSE',
     'OPENVR-LICENSE': root / 'third_party/openvr-driver/LICENSE',
+    **{name: root / 'assets' / name for name in (
+        'icon-close.png', 'icon-restart.png', 'overlay-thumbnail.png')},
 }
 payload = {name: path.read_bytes() for name, path in files.items()}
 for name in tuple(files)[:3]:

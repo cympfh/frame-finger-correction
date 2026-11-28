@@ -86,6 +86,53 @@ void text(cairo_t* cr,double x,double y,double size,const std::string& label,dou
 }
 std::string fixed2(double value){std::ostringstream out;out<<std::fixed<<std::setprecision(2)<<value;return out.str();}
 std::string fixed1(double value){std::ostringstream out;out<<std::fixed<<std::setprecision(1)<<value;return out.str();}
+
+std::string exeDir(){
+    char buf[4096];const auto n=readlink("/proc/self/exe",buf,sizeof(buf)-1);
+    if(n<=0)return {};
+    buf[n]='\0';
+    const std::string path(buf);const auto slash=path.find_last_of('/');
+    return slash==std::string::npos?std::string():path.substr(0,slash);
+}
+std::string findAsset(const char* name){
+    std::vector<std::string> dirs;
+    if(const char* env=std::getenv("FRAME_FINGER_ASSETS"))dirs.push_back(env);
+    const auto exe=exeDir();
+    if(!exe.empty()){dirs.push_back(exe);dirs.push_back(exe+"/assets");}
+    dirs.push_back("assets");dirs.push_back(".");
+    for(const auto& dir:dirs){
+        const auto path=dir+((dir.empty()||dir.back()=='/')?"":"/")+name;
+        if(access(path.c_str(),R_OK)==0)return path;
+    }
+    return {};
+}
+cairo_surface_t* closeIcon=nullptr;cairo_surface_t* restartIcon=nullptr;
+void loadIcons(){
+    if(closeIcon||restartIcon)return;
+    auto load=[](const char* name)->cairo_surface_t*{
+        const auto path=findAsset(name);if(path.empty())return nullptr;
+        auto* surface=cairo_image_surface_create_from_png(path.c_str());
+        if(cairo_surface_status(surface)!=CAIRO_STATUS_SUCCESS){cairo_surface_destroy(surface);return nullptr;}
+        return surface;
+    };
+    closeIcon=load("icon-close.png");restartIcon=load("icon-restart.png");
+}
+void fillRound(cairo_t* cr,double x,double y,double w,double h,double r){
+    r=std::min(r,std::min(w,h)/2);const double pi=3.14159265358979323846;
+    cairo_new_sub_path(cr);
+    cairo_arc(cr,x+w-r,y+r,r,-pi/2,0);
+    cairo_arc(cr,x+w-r,y+h-r,r,0,pi/2);
+    cairo_arc(cr,x+r,y+h-r,r,pi/2,pi);
+    cairo_arc(cr,x+r,y+r,r,pi,3*pi/2);
+    cairo_close_path(cr);cairo_fill(cr);
+}
+void paintIcon(cairo_t* cr,cairo_surface_t* icon,double x,double y,double w,double h){
+    if(!icon)return;
+    const int iw=cairo_image_surface_get_width(icon),ih=cairo_image_surface_get_height(icon);
+    if(iw<=0||ih<=0)return;
+    cairo_save(cr);cairo_translate(cr,x,y);cairo_scale(cr,w/double(iw),h/double(ih));
+    cairo_set_source_surface(cr,icon,0,0);cairo_paint(cr);cairo_restore(cr);
+}
 }
 
 int main(int argc,char** argv){
@@ -211,8 +258,17 @@ int main(int argc,char** argv){
 #endif
     int64_t polled=-1;bool rangeDriver=false;
     std::vector<Button> buttons;std::vector<Slider> sliders;
-    int dragRow=-1;bool dragHigh=false;Slider dragSlider{};
+    int dragRow=-1,hoverAction=-1;bool dragHigh=false;Slider dragSlider{};
     bool liveDirty=false,prefsDirty=false,dirty=true,iconReady=false;
+    {
+        const auto thumb=findAsset("overlay-thumbnail.png");
+        if(thumb.empty())std::cerr<<"SettingsUI: overlay-thumbnail.png not found\n"<<std::flush;
+        else{
+            const auto err=overlay->SetOverlayFromFile(cleanup.iconHandle,thumb.c_str());
+            iconReady=err==vr::VROverlayError_None;
+            if(!iconReady)std::cerr<<"SettingsUI: thumbnail SetOverlayFromFile failed: "<<int(err)<<'\n'<<std::flush;
+        }
+    }
     auto lastLive=std::chrono::steady_clock::now(),lastPrefs=lastLive,lastRender=lastLive-std::chrono::seconds(1);
     std::signal(SIGINT,stop);std::signal(SIGTERM,stop);
     const auto start=std::chrono::steady_clock::now();
@@ -262,11 +318,18 @@ int main(int argc,char** argv){
         vr::VREvent_t event{};
         while(overlay->PollNextOverlayEvent(cleanup.main,&event,sizeof(event))){
             if(event.eventType==vr::VREvent_Quit){running=0;continue;}
-            if(event.eventType==vr::VREvent_FocusLeave||event.eventType==vr::VREvent_DashboardDeactivated){dragRow=-1;continue;}
+            if(event.eventType==vr::VREvent_FocusLeave||event.eventType==vr::VREvent_DashboardDeactivated){
+                dragRow=-1;if(hoverAction!=-1){hoverAction=-1;dirty=true;}continue;
+            }
             const bool mouse=event.eventType==vr::VREvent_MouseButtonDown||event.eventType==vr::VREvent_MouseMove||event.eventType==vr::VREvent_MouseButtonUp;
             if(!mouse)continue;
             const double sx=event.data.mouse.x,sy=height-event.data.mouse.y;
             const bool left=event.data.mouse.button==vr::VRMouseButton_Left;
+            if(dragRow<0){
+                int next=-1;
+                for(const auto& b:buttons)if((b.action==102||b.action==107)&&sx>=b.x&&sx<b.x+b.w&&sy>=b.y&&sy<b.y+b.h)next=b.action;
+                if(next!=hoverAction){hoverAction=next;dirty=true;}
+            }
             if(event.eventType==vr::VREvent_MouseButtonDown&&left&&dragRow<0){
                 for(const auto& slider:sliders)if(sx>=slider.x-20&&sx<slider.x+slider.w+20&&sy>=slider.y&&sy<slider.y+slider.h){
                     const auto& finger=profile.fingers[slider.row];double value=sliderValue(slider,sx);
@@ -412,10 +475,26 @@ int main(int argc,char** argv){
             if(driverMax<frame_range::uiHighMax)
                 text(cr,25,805,16,tr("This driver accepts 1 marks up to ","今のドライバーでは1の印は")+fixed2(driverMax)+
                      tr(".","まで有効"),.75,.80,.88);
-            button(25,825,300,52,105,autoLaunch?tr("SteamVR auto-start: ON","SteamVR 自動起動：オン"):tr("SteamVR auto-start: OFF","SteamVR 自動起動：オフ"),16);
-            button(335,825,310,52,106,"言語 / Language：日本語 / English",16);
-            button(655,825,230,52,107,tr("Restart correction","補正を再起動"));
-            button(895,825,280,52,102,tr("Close (stops correction)","閉じる（補正も止まります）"),16);
+            loadIcons();
+            button(25,825,500,52,105,autoLaunch?tr("SteamVR auto-start: ON","SteamVR 自動起動：オン"):tr("SteamVR auto-start: OFF","SteamVR 自動起動：オフ"),16);
+            button(537,825,510,52,106,"言語 / Language：日本語 / English",16);
+            auto iconButton=[&](double x,double y,double w,double h,int action,cairo_surface_t* icon){
+                buttons.push_back({x,y,w,h,action});
+                cairo_set_source_rgb(cr,.11,.22,.30);fillRound(cr,x,y,w,h,10);
+                paintIcon(cr,icon,x,y,w,h);
+            };
+            const double restartX=1059,closeX=1123,iconY=825,iconS=52;
+            iconButton(restartX,iconY,iconS,iconS,107,restartIcon);
+            iconButton(closeX,iconY,iconS,iconS,102,closeIcon);
+            if(hoverAction==102||hoverAction==107){
+                const auto tip=hoverAction==107?tr("Restart correction","補正を再起動"):tr("Close (stops correction)","閉じる（補正も止まります）");
+                cairo_set_font_size(cr,16);cairo_text_extents_t ext;cairo_text_extents(cr,tip.c_str(),&ext);
+                const double tw=ext.x_advance+24,th=32,bx=hoverAction==107?restartX:closeX;
+                double tx=bx+iconS/2-tw/2;if(tx<25)tx=25;if(tx+tw>1175)tx=1175-tw;
+                const double ty=iconY-10-th;
+                cairo_set_source_rgba(cr,.05,.08,.12,.94);fillRound(cr,tx,ty,tw,th,8);
+                text(cr,tx+12,ty+th/2+16*.36,16,tip);
+            }
             text(cr,25,912,16,message.empty()?tr("Changes apply and are saved automatically.","変更はすぐに反映され、自動で保存されます。"):message,.75,.80,.88);
             cairo_surface_flush(cleanup.surface);
             const auto source=cairo_image_surface_get_data(cleanup.surface);const int stride=cairo_image_surface_get_stride(cleanup.surface);
@@ -426,7 +505,6 @@ int main(int argc,char** argv){
             };
             if(useGpu)result=gpu.upload(overlay,cleanup.main,source,stride);
             else{toRgba();result=overlay->SetOverlayRaw(cleanup.main,rgba.data(),width,height,4);}
-            if(!iconReady){if(useGpu)toRgba();iconReady=overlay->SetOverlayRaw(cleanup.iconHandle,rgba.data(),width,height,4)==vr::VROverlayError_None;}
             if(result!=vr::VROverlayError_None){std::cerr<<"Overlay upload failed: "<<int(result)<<'\n';return 1;}
             dirty=false;
         }
